@@ -6,7 +6,16 @@ import { RepoReader } from "./github.js";
 import { runTurn, MODELS, EFFORTS, ChatError, makeTitle } from "./chat.js";
 
 marked.setOptions({ gfm: true, breaks: true });
-const md = (s) => DOMPurify.sanitize(marked.parse(s || ""));
+// Links from model output open in a new tab without sending a referrer.
+DOMPurify.addHook("afterSanitizeAttributes", (node) => {
+  if (node.tagName === "A") {
+    node.setAttribute("target", "_blank");
+    node.setAttribute("rel", "noopener noreferrer");
+  }
+});
+// No remote media in rendered markdown: an image URL could carry repo text out (prompt injection).
+const md = (s) =>
+  DOMPurify.sanitize(marked.parse(s || ""), { FORBID_TAGS: ["img", "picture", "source", "video", "audio", "iframe", "object", "embed", "form", "input", "style"], FORBID_ATTR: ["style", "srcset"] });
 const $ = (sel) => document.querySelector(sel);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
