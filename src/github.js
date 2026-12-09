@@ -8,7 +8,7 @@ export class RepoReader {
   constructor({ token, repo, branch }) {
     this.token = token;
     this.repo = repo; // "owner/name"
-    this.branch = branch || "main";
+    this.branch = branch || ""; // empty = default branch, resolved on first use
     this.tree = null; // [{path, size}]
     this.fileCache = new Map(); // path -> text
   }
@@ -34,12 +34,23 @@ export class RepoReader {
   }
 
   async check() {
+    if (!/^[^/\s]+\/[^/\s]+$/.test(this.repo)) throw new Error("저장소를 '소유자/이름' 꼴로 적어 주세요");
     const r = await this.gh(`/repos/${this.repo}`);
-    return { private: r.private, defaultBranch: r.default_branch, fullName: r.full_name };
+    let branchOk = true;
+    if (this.branch) {
+      try { await this.gh(`/repos/${this.repo}/branches/${encodeURIComponent(this.branch)}`); } catch { branchOk = false; }
+    }
+    return { private: r.private, defaultBranch: r.default_branch, fullName: r.full_name, branchOk };
+  }
+
+  async ensureBranch() {
+    if (!this.branch) this.branch = (await this.gh(`/repos/${this.repo}`)).default_branch;
+    return this.branch;
   }
 
   async loadTree(force = false) {
     if (this.tree && !force) return this.tree;
+    await this.ensureBranch();
     const t = await this.gh(`/repos/${this.repo}/git/trees/${encodeURIComponent(this.branch)}`, { params: { recursive: "1" } });
     this.tree = t.tree.filter((e) => e.type === "blob").map((e) => ({ path: e.path, size: e.size }));
     this.treeTruncated = !!t.truncated;
@@ -48,6 +59,7 @@ export class RepoReader {
 
   async readText(path) {
     if (this.fileCache.has(path)) return this.fileCache.get(path);
+    await this.ensureBranch();
     const clean = path.replace(/^\/+/, "");
     const enc = clean.split("/").map(encodeURIComponent).join("/");
     const text = await this.gh(`/repos/${this.repo}/contents/${enc}`, {
@@ -136,6 +148,7 @@ export class RepoReader {
   }
 
   async recentCommits({ path = "", limit = 15 }) {
+    await this.ensureBranch();
     const r = await this.gh(`/repos/${this.repo}/commits`, {
       params: { sha: this.branch, path: path || undefined, per_page: String(Math.min(Math.max(limit, 1), 50)) },
     });

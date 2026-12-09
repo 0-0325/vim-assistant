@@ -6,19 +6,34 @@ const SETTINGS_KEY = "vim-assistant.settings";
 export const DEFAULT_SETTINGS = {
   anthropicKey: "",
   githubToken: "",
-  repo: "0-0325/ValueInvestingMentor",
-  branch: "main",
+  repo: "", // "owner/name", typed by the user
+  branch: "", // empty = the repository's default branch
   model: "claude-opus-5-5",
   effort: "high",
   extraInstructions: "",
 };
 
 export function loadSettings() {
+  let s;
   try {
-    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") };
+    s = { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") };
   } catch {
-    return { ...DEFAULT_SETTINGS };
+    s = { ...DEFAULT_SETTINGS };
   }
+  // v1 saved its prefilled example repo/branch; clear them once so the user types their own.
+  if (!s.settingsVersion) {
+    if (s.repo === "0-0325/ValueInvestingMentor" && s.branch === "main") { s.repo = ""; s.branch = ""; }
+    s.settingsVersion = 2;
+    saveSettings(s);
+  }
+  return s;
+}
+
+// Accepts "owner/name", "github.com/owner/name", or a full GitHub URL.
+export function normalizeRepo(v) {
+  const t = (v || "").trim().replace(/^https?:\/\//, "").replace(/^github\.com\//, "").replace(/\.git$/, "").replace(/\/+$/, "");
+  const parts = t.split("/").filter(Boolean);
+  return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : t;
 }
 
 export function saveSettings(s) {
@@ -72,6 +87,8 @@ export function newConversation() {
     title: "새 대화",
     createdAt: Date.now(),
     updatedAt: Date.now(),
+    repo: "", // set on first send
+    branch: "",
     // API messages, stored verbatim (assistant content incl. thinking blocks)
     messages: [],
   };

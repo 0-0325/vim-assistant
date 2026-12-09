@@ -1,7 +1,7 @@
 import "./style.css";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
-import { loadSettings, saveSettings, clearKeys, convs, newConversation } from "./store.js";
+import { loadSettings, saveSettings, clearKeys, convs, newConversation, normalizeRepo } from "./store.js";
 import { RepoReader } from "./github.js";
 import { runTurn, MODELS, EFFORTS, ChatError, makeTitle } from "./chat.js";
 
@@ -27,6 +27,15 @@ let busy = null; // AbortController while a turn runs
 
 function makeReader() {
   return new RepoReader({ token: settings.githubToken, repo: settings.repo, branch: settings.branch });
+}
+
+// One reader per repository a conversation uses (an old conversation keeps its own repository).
+const readers = new Map();
+function readerFor(repo, branch) {
+  if (repo === settings.repo && branch === settings.branch) return reader;
+  const key = `${settings.githubToken}|${repo}|${branch}`;
+  if (!readers.has(key)) readers.set(key, new RepoReader({ token: settings.githubToken, repo, branch }));
+  return readers.get(key);
 }
 
 // ---------- layout ----------
@@ -74,6 +83,7 @@ $("#open-settings").onclick = openSettings;
 function readForm() {
   const s = { ...settings };
   for (const k of ["anthropicKey", "githubToken", "repo", "branch", "extraInstructions"]) s[k] = form.elements[k].value.trim();
+  s.repo = normalizeRepo(s.repo);
   return s;
 }
 dlg.addEventListener("close", () => {
@@ -81,7 +91,9 @@ dlg.addEventListener("close", () => {
   settings = readForm();
   saveSettings(settings);
   reader = makeReader();
+  readers.clear();
   fileState.dir = "";
+  renderConversation();
 });
 $("#clear-keys").onclick = () => {
   clearKeys();
@@ -99,6 +111,8 @@ $("#check-conn").onclick = async () => {
   try {
     const r = await new RepoReader({ token: s.githubToken, repo: s.repo, branch: s.branch }).check();
     lines.push(`✓ GitHub: ${r.fullName} 읽기 가능${r.private ? " (비공개)" : ""}`);
+    if (!s.branch) lines.push(`  브랜치를 비워 두어 기본 브랜치 '${r.defaultBranch}'를 읽어요`);
+    else if (!r.branchOk) lines.push(`✗ 브랜치 '${s.branch}'가 없어요 (기본 브랜치: ${r.defaultBranch})`);
   } catch (e) {
     lines.push(`✗ GitHub: ${e.message}`);
   }
@@ -119,7 +133,7 @@ async function renderConvList() {
   $("#conv-list").innerHTML = list
     .map(
       (c) => `<li class="${c.id === current.id ? "active" : ""}" data-id="${c.id}">
-        <span class="conv-name">${esc(c.title)}</span>
+        <span class="conv-name">${esc(c.title)}${c.repo ? `<small>${esc(c.repo.split("/")[1] || c.repo)}</small>` : ""}</span>
         <button class="icon-btn del" data-del="${c.id}" aria-label="삭제">🗑</button></li>`,
     )
     .join("");
@@ -157,8 +171,8 @@ $("#new-chat").onclick = startNew;
 const fileState = { dir: "", filter: "" };
 async function renderFiles() {
   const list = $("#file-list");
-  if (!settings.githubToken) {
-    list.innerHTML = `<li class="muted">설정에서 GitHub 토큰을 넣어 주세요.</li>`;
+  if (!settings.githubToken || !settings.repo) {
+    list.innerHTML = `<li class="muted">설정에서 GitHub 토큰과 저장소를 넣어 주세요.</li>`;
     return;
   }
   list.innerHTML = `<li class="muted">불러오는 중…</li>`;
@@ -353,6 +367,7 @@ function renderConversation() {
   box.innerHTML = "";
   $("#conv-title").textContent = current.title;
   if (!current.messages.length) {
+    emptyEl.querySelector("#empty-repo").textContent = settings.repo ? `${settings.repo} 저장소를 읽으면서 함께 생각해요.` : "설정(⚙︎)에서 볼 저장소를 적어 주세요.";
     box.append(emptyEl);
     updateUsage();
     return;
@@ -425,7 +440,12 @@ async function send() {
   if (busy) return;
   const text = input.value.trim();
   if (!text) return;
-  if (!settings.anthropicKey || !settings.githubToken) { openSettings(); return; }
+  if (!settings.anthropicKey || !settings.githubToken || !(current.repo || settings.repo)) { openSettings(); return; }
+  if (!current.repo) {
+    // conversations from before repos were per-conversation all read VIM
+    if (current.messages.length) { current.repo = "0-0325/ValueInvestingMentor"; current.branch = "main"; }
+    else { current.repo = settings.repo; current.branch = settings.branch; }
+  }
 
   repairHistory();
   const content = [
@@ -459,8 +479,8 @@ async function send() {
   const save = async () => { conv.updatedAt = Date.now(); await convs.put(conv); updateUsage(); };
   try {
     await runTurn({
-      settings,
-      reader,
+      settings: { ...settings, repo: conv.repo, branch: conv.branch },
+      reader: readerFor(conv.repo, conv.branch),
       conv,
       signal: ctrl.signal,
       cb: {
@@ -499,5 +519,5 @@ function friendlyError(e) {
 // ---------- boot ----------
 renderConversation();
 renderConvList();
-if (!settings.anthropicKey || !settings.githubToken) openSettings();
+if (!settings.anthropicKey || !settings.githubToken || !settings.repo) openSettings();
 if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("./sw.js").catch(() => {});

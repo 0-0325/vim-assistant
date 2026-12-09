@@ -167,3 +167,4 @@ dialog::backdrop { background: rgba(0,0,0,.35); }
 .viewer-head { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
 .viewer-head strong { overflow-wrap: anywhere; font-size: 14px; }
 #viewer-body { flex: 1; overflow: auto; padding: 16px 18px; }
+.conv-name small { display: block; font-size: 12px; color: var(--muted); }
